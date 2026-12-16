@@ -1,311 +1,276 @@
+import * as library from './library.js';
+import {get,put,trim} from './storage.js';
+
 const byId = id => document.getElementById(id);
-const folderInput = byId('folder');
-const grid = byId('grid');
-const preview = byId('preview');
-const image = byId('previewImage');
-const storageKey = 'jr-pwa-marks-v1';
-const batchSize = 96;
-const photoTypes = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp']);
-const rawTypes = new Set(['nef', 'nrw', 'cr2', 'cr3', 'arw', 'dng', 'raf', 'orf', 'rw2', 'raw']);
-const pageUrls = new Set();
-let records = [];
-let filtered = [];
-let displayed = 0;
-let active = null;
-let previewUrl = '';
-let marks = readMarks();
+const status = message => { byId('webStatus').textContent = message; };
+const images = new WeakMap();
+const inFlight = new Map();
+let requestId = 0, nextWorker = 0, cached = 0;
+let thumbnailWorkers = [];
+let fullWorker;
+let directoryObserver;
+let writesInProgress = 0;
 
-function readMarks() {
+function worker() {
+  const instance = new Worker('./preview-worker.js',{type:'module'});
+  const tasks = new Map();
+  instance.onmessage = ({data}) => {
+    const task = tasks.get(data.id);
+    tasks.delete(data.id);
+    if (data.error) task?.reject(new Error(data.error));
+    else task?.resolve(data.blob);
+  };
+  instance.onerror = () => {
+    for (const task of tasks.values()) task.reject(new Error('预览进程不可用'));
+    tasks.clear();
+  };
+  return (file,raw,full) => new Promise((resolve,reject) => {
+    const id = requestId++;
+    tasks.set(id,{resolve,reject});
+    instance.postMessage({id,file,raw,full});
+  });
+}
+
+async function previewBlob(url) {
+  const query = new URL(url,location.href);
+  const full = query.pathname.endsWith('/full');
+  let item;
+  let key;
+  if (query.searchParams.has('trashId')) {
+    const id = query.searchParams.get('trashId');
+    const stored = await library.trashFile(id);
+    if (stored) {
+      item = {file:stored.file,kind:stored.entry.format};
+      key = 'trash:' + id;
+    }
+  } else {
+    const root = library.current();
+    const rec = root?.records.get(query.searchParams.get('id'));
+    if (rec) item = root.files.get(rec.jpg || rec.nef || rec.cr3 || rec.raw);
+    if (item) key = library.keyFor(item,root);
+  }
+  if (!item) throw new Error('找不到预览文件');
+  const raw = item.kind !== 'jpg';
+  if (full) {
+    if (!raw) return item.file;
+    fullWorker ||= worker();
+    return fullWorker(item.file,true,true);
+  }
+  key = '400-v1:' + key;
+  if (!inFlight.has(key)) {
+    const job = (async () => {
+      const saved = await get('thumbs',key).catch(() => null);
+      if (saved) return saved;
+      if (!thumbnailWorkers.length) thumbnailWorkers = [worker(),worker()];
+      let blob;
+      try { blob = await thumbnailWorkers[nextWorker++ % thumbnailWorkers.length](item.file,raw,false); }
+      catch (error) { if (raw) throw error; return item.file; }
+      put('thumbs',key,blob).then(() => {
+        if (++cached % 64 === 0) return trim('thumbs',3800);
+      }).catch(() => {});
+      return blob;
+    })();
+    inFlight.set(key,job);
+    job.then(() => inFlight.delete(key),() => inFlight.delete(key));
+  }
+  return inFlight.get(key);
+}
+
+function release(element) {
+  const previous = images.get(element);
+  if (previous?.url) URL.revokeObjectURL(previous.url);
+  images.delete(element);
+}
+
+function image(element,path) {
+  release(element);
+  const pending = {};
+  images.set(element,pending);
+  previewBlob(path).then(blob => {
+    if (images.get(element) !== pending || !element.isConnected) {
+      element.dispatchEvent(new Event('error'));
+      return;
+    }
+    pending.url = URL.createObjectURL(blob);
+    element.src = pending.url;
+  }, () => {
+    if (images.get(element) === pending) element.dispatchEvent(new Event('error'));
+  });
+}
+
+// Keep detached thumbnails from retaining their local Blob URLs after a filter or directory change.
+new MutationObserver(records => {
+  for (const record of records) for (const child of record.removedNodes) {
+    if (child.nodeType !== Node.ELEMENT_NODE || child.isConnected) continue;
+    const removed = child.matches('img') ? [child] : child.querySelectorAll('img');
+    for (const element of removed) {
+      if (images.has(element)) {
+        release(element);
+        element.dispatchEvent(new Event('error'));
+      }
+    }
+  }
+}).observe(document.body,{childList:true,subtree:true});
+
+function observeTrash() {
+  directoryObserver?.disconnect();
+  directoryObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) {
+      directoryObserver.unobserve(entry.target);
+      image(entry.target,entry.target.dataset.webPreview);
+    }
+  },{rootMargin:'160px'});
+  document.querySelectorAll('#trashBody img[data-web-preview]').forEach(element => directoryObserver.observe(element));
+}
+
+async function request(path,options={}) {
+  const url = new URL(path,location.href);
+  const route = url.pathname;
+  const writes = ['/api/delete','/api/restore','/api/purge','/api/export_favs'].includes(route) ||
+    (route === '/api/state' && options.method === 'POST');
+  if (writes) writesInProgress++;
+  let result;
   try {
-    return new Map(JSON.parse(localStorage.getItem(storageKey) || '[]'));
-  } catch {
-    return new Map();
+    if (route === '/api/export_favs' && !window.showDirectoryPicker) {
+      return Response.json({error:'浏览器不支持复制收片，请在「更多」中导出清单'}, {status:400});
+    }
+    const data = options.body ? JSON.parse(options.body) : {};
+    switch (route) {
+      case '/api/drives': result = {cards:[]}; break;
+      case '/api/scan': result = library.scan(url.searchParams.has('readyOnly')); break;
+      case '/api/state':
+        if (options.method === 'POST') {
+          if (data.root) await put('settings','marks:'+data.root,data.items);
+          result = {ok:true};
+        } else result = {items:await library.loadMarks()};
+        break;
+      case '/api/estimate': result = library.estimate(data.items); break;
+      case '/api/delete': result = await library.moveToTrash(data.items); break;
+      case '/api/restore': result = await library.restore(data.ids); break;
+      case '/api/purge': result = await library.purge(data.ids,data.all); break;
+      case '/api/trash': result = {photos:await library.trashGroups()}; break;
+      case '/api/export_favs': {
+        const output = await showDirectoryPicker({mode:'readwrite',id:'jr-export'});
+        result = await library.exportPhotos(data.ids,output);
+        break;
+      }
+      default: return Response.json({error:'操作不可用'}, {status:404});
+    }
+    return Response.json(result);
+  } catch (error) {
+    if (error.name === 'AbortError') return Response.json({dest:'已取消',copied:[],failed:[]});
+    if (route === '/api/restore' || route === '/api/purge') {
+      return Response.json({ok:[],fail:[{error:error.message}]});
+    }
+    if (route === '/api/delete') return Response.json({entries:[],failed:[{error:error.message}]});
+    return Response.json({error:error.message}, {status:400});
+  } finally {
+    if (writes) writesInProgress--;
   }
 }
 
-function notice(message) {
-  byId('notice').textContent = message;
-  byId('notice').hidden = !message;
-}
-
-function importFiles(files) {
-  const pairs = new Map();
-  for (const file of files) {
-    const path = file.webkitRelativePath || file.name;
-    const dot = path.lastIndexOf('.');
-    if (dot <= path.lastIndexOf('/')) continue;
-    const extension = path.slice(dot + 1).toLowerCase();
-    if (!photoTypes.has(extension) && !rawTypes.has(extension)) continue;
-    if (path.split('/').some(part => part.startsWith('.'))) continue;
-    const stem = path.slice(0, dot);
-    if (!pairs.has(stem)) pairs.set(stem, {stem, files: [], previews: []});
-    const record = pairs.get(stem);
-    record.files.push({file, path, extension});
-    if (photoTypes.has(extension)) record.previews.push({file, path, extension});
-  }
-  for (const record of pairs.values()) {
-    record.files.sort((a, b) => a.path.localeCompare(b.path));
-    record.previews.sort((a, b) => Number(!/^jpe?g$/.test(a.extension)) - Number(!/^jpe?g$/.test(b.extension)) || a.path.localeCompare(b.path));
-    record.cover = record.previews[0];
-    const primary = record.cover || record.files[0];
-    record.date = primary.file.lastModified;
-    record.id = JSON.stringify([primary.path, primary.file.size, record.date]);
-    record.name = record.stem.split('/').at(-1);
-    record.types = [...new Set(record.files.map(item => item.extension.toUpperCase()))].join(' · ');
-  }
-  return [...pairs.values()].sort((a, b) => b.date - a.date || a.stem.localeCompare(b.stem, undefined, {numeric: true}));
-}
-
-for (const id of ['pick', 'emptyPick']) byId(id).addEventListener('click', () => folderInput.click());
-folderInput.addEventListener('change', () => {
-  const files = [...folderInput.files];
-  if (!files.length) return;
-  if (preview.open) preview.close();
-  records = importFiles(files);
-  folderInput.value = '';
-  byId('folderName').textContent = files[0].webkitRelativePath.split('/')[0] || '所选照片';
-  byId('empty').hidden = Boolean(records.length);
-  byId('workspace').hidden = !records.length;
-  byId('search').value = '';
-  byId('filter').value = 'all';
-  notice(records.length ? '' : '这个文件夹里没有找到支持的照片。');
-  redraw();
-});
-
-function showCounts() {
-  let keep = 0;
-  let skip = 0;
-  for (const {id} of records) {
-    if (marks.get(id) === 'keep') keep++;
-    if (marks.get(id) === 'skip') skip++;
-  }
-  byId('counts').textContent = `共 ${records.length} 张 · 已标星 ${keep} · 已略过 ${skip} · 当前 ${filtered.length} 张`;
-  byId('export').disabled = !keep && !skip;
-}
-
-function redraw() {
-  const query = byId('search').value.trim().toLowerCase();
-  const filter = byId('filter').value;
-  filtered = records.filter(({stem, id}) =>
-    stem.toLowerCase().includes(query) &&
-    (filter === 'all' || (marks.get(id) || 'undecided') === filter));
-  grid.replaceChildren();
-  for (const url of pageUrls) URL.revokeObjectURL(url);
-  pageUrls.clear();
-  displayed = 0;
-  byId('noMatches').hidden = Boolean(filtered.length);
-  appendPage();
-  showCounts();
-}
-
-function appendPage() {
-  const fragment = document.createDocumentFragment();
-  for (const record of filtered.slice(displayed, displayed + batchSize)) {
-    fragment.append(createCard(record));
-  }
-  displayed = Math.min(filtered.length, displayed + batchSize);
-  grid.append(fragment);
-  byId('more').hidden = displayed === filtered.length;
-}
-
-function button(label, onClick, className) {
-  const element = document.createElement('button');
-  element.type = 'button';
-  element.textContent = label;
-  if (className) element.className = className;
-  element.addEventListener('click', onClick);
-  return element;
-}
-
-function createCard(record) {
-  const card = document.createElement('article');
-  card.className = 'card';
-  const open = button('', () => openPreview(record), 'photo');
-  open.setAttribute('aria-label', `预览 ${record.name}`);
-  const placeholder = document.createElement('span');
-  placeholder.textContent = record.cover ? '正在预览…' : 'RAW · 无可显示预览';
-  open.append(placeholder);
-  if (record.cover) {
-    const thumbnail = document.createElement('img');
-    thumbnail.alt = '';
-    thumbnail.loading = 'lazy';
-    thumbnail.decoding = 'async';
-    const url = URL.createObjectURL(record.cover.file);
-    pageUrls.add(url);
-    thumbnail.addEventListener('load', () => placeholder.remove(), {once: true});
-    thumbnail.addEventListener('error', () => {
-      thumbnail.remove();
-      placeholder.textContent = '预览不可用';
-    }, {once: true});
-    thumbnail.src = url;
-    open.append(thumbnail);
-  }
-  const details = document.createElement('div');
-  details.className = 'details';
-  const name = document.createElement('strong');
-  name.className = 'name';
-  name.title = record.stem;
-  name.textContent = record.name;
-  const meta = document.createElement('div');
-  meta.className = 'meta';
-  meta.textContent = `${record.types} · ${record.stem.split('/').slice(0, -1).join('/') || '所选文件夹'}`;
-  const actions = document.createElement('div');
-  actions.className = 'mark-buttons';
-  const keep = button('☆ 标星', () => mark(record, 'keep', card, keep, skip));
-  const skip = button('略过', () => mark(record, 'skip', card, keep, skip));
-  actions.append(keep, skip);
-  details.append(name, meta, actions);
-  card.append(open, details);
-  updateMark(record, keep, skip, card);
-  return card;
-}
-
-function updateMark(record, keep, skip, card) {
-  const value = marks.get(record.id);
-  keep.textContent = value === 'keep' ? '★ 已标星' : '☆ 标星';
-  skip.textContent = value === 'skip' ? '已略过' : '略过';
-  keep.setAttribute('aria-pressed', String(value === 'keep'));
-  skip.setAttribute('aria-pressed', String(value === 'skip'));
-  if (card) card.dataset.mark = value || '';
-}
-
-function mark(record, value, card, keep, skip) {
-  if (marks.get(record.id) === value) marks.delete(record.id);
-  else marks.set(record.id, value);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify([...marks]));
-  } catch {
-    notice('当前浏览器无法保存标记，关闭页面前请导出清单。');
-  }
-  if (card && byId('filter').value === 'all') {
-    updateMark(record, keep, skip, card);
-    showCounts();
-  } else redraw();
-  if (preview.open && active) updateMark(active, byId('previewKeep'), byId('previewSkip'));
-}
-
-function releasePreview() {
-  image.removeAttribute('src');
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = '';
-}
-
-function openPreview(record) {
-  active = record;
-  if (!preview.open) preview.showModal();
-  byId('previewName').textContent = record.stem;
-  releasePreview();
-  const message = byId('previewMessage');
-  image.hidden = true;
-  message.hidden = false;
-  message.textContent = record.cover ? '正在加载…' : '仅有 RAW 文件，当前网页版无法预览。';
-  if (record.cover) {
-    previewUrl = URL.createObjectURL(record.cover.file);
-    image.src = previewUrl;
-  }
-  updateMark(record, byId('previewKeep'), byId('previewSkip'));
-}
-
-image.addEventListener('load', () => {
-  image.hidden = false;
-  byId('previewMessage').hidden = true;
-});
-image.addEventListener('error', () => { byId('previewMessage').textContent = '这张照片暂时无法预览。'; });
-preview.addEventListener('close', () => {
-  if (preview.open) return;
-  active = null;
-  releasePreview();
-});
-
-function step(direction) {
-  const items = filtered.includes(active) ? filtered : records;
-  if (!items.length) return;
-  const index = items.indexOf(active);
-  openPreview(items[Math.max(0, Math.min(items.length - 1, index + direction))]);
-}
-
-byId('previous').addEventListener('click', () => step(-1));
-byId('next').addEventListener('click', () => step(1));
-byId('previewKeep').addEventListener('click', () => { if (active) mark(active, 'keep'); });
-byId('previewSkip').addEventListener('click', () => { if (active) mark(active, 'skip'); });
-byId('search').addEventListener('input', redraw);
-byId('filter').addEventListener('change', redraw);
-byId('more').addEventListener('click', appendPage);
-document.addEventListener('keydown', event => {
-  if (event.isComposing || event.altKey) return;
-  if (preview.open && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+function setupInstallAndUpdates() {
+  let prompt;
+  window.addEventListener('beforeinstallprompt', event => {
     event.preventDefault();
-    step(event.key === 'ArrowLeft' ? -1 : 1);
-  } else if (!preview.open && !byId('workspace').hidden && (event.ctrlKey || event.metaKey) && event.key === 'f') {
-    event.preventDefault();
-    byId('search').focus();
-    byId('search').select();
-  }
-});
-
-function csvCell(value) {
-  const text = String(value);
-  const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
-
-byId('export').addEventListener('click', () => {
-  const rows = [['文件路径', '标记', '格式']];
-  for (const record of records) {
-    if (!marks.has(record.id)) continue;
-    for (const item of record.files) rows.push([item.path, marks.get(record.id) === 'keep' ? '标星' : '略过', item.extension.toUpperCase()]);
-  }
-  const file = new Blob(['\uFEFF', rows.map(row => row.map(csvCell).join(',')).join('\r\n')], {type: 'text/csv;charset=utf-8'});
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(file);
-  link.href = url;
-  link.download = 'JR挑片铺-选片清单.csv';
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
-
-let installPrompt;
-window.addEventListener('beforeinstallprompt', event => {
-  event.preventDefault();
-  installPrompt = event;
-  byId('install').hidden = false;
-});
-byId('install').addEventListener('click', async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt();
-  installPrompt = null;
-  byId('install').hidden = true;
-});
-window.addEventListener('appinstalled', () => { byId('install').hidden = true; });
-
-if ('serviceWorker' in navigator) {
-  const initiallyControlled = Boolean(navigator.serviceWorker.controller);
-  let applying = false;
-  navigator.serviceWorker.register('./sw.js', {updateViaCache: 'none'}).then(registration => {
-    const showUpdate = () => {
-      if (registration.waiting && navigator.serviceWorker.controller) byId('update').hidden = false;
+    prompt = event;
+    byId('webInstall').hidden = false;
+  });
+  byId('webInstall').addEventListener('click', async () => {
+    if (prompt) await prompt.prompt();
+    prompt = null;
+    byId('webInstall').hidden = true;
+  });
+  window.addEventListener('appinstalled', () => { byId('webInstall').hidden = true; });
+  if (!('serviceWorker' in navigator)) return;
+  const controlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration => {
+    let applying = false;
+    const show = () => {
+      if (registration.waiting && navigator.serviceWorker.controller) byId('webUpdate').hidden = false;
     };
-    registration.addEventListener('updatefound', () => {
-      registration.installing?.addEventListener('statechange', showUpdate);
-    });
-    byId('applyUpdate').addEventListener('click', () => {
-      if (!registration.waiting) {
-        location.reload();
+    registration.addEventListener('updatefound', () => registration.installing?.addEventListener('statechange',show));
+    byId('webApplyUpdate').addEventListener('click', () => {
+      if (writesInProgress || document.querySelector('dialog[open]')) {
+        status('请完成当前操作后再更新。');
         return;
       }
+      if (!registration.waiting) { location.reload(); return; }
       applying = true;
-      byId('applyUpdate').disabled = true;
+      byId('webApplyUpdate').disabled = true;
       registration.waiting.postMessage('apply-update');
     });
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (applying) location.reload();
-      else if (initiallyControlled) byId('update').hidden = false;
+      else if (controlled) byId('webUpdate').hidden = false;
     });
     const check = () => { if (navigator.onLine) registration.update().catch(() => {}); };
-    window.addEventListener('online', check);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
-    setInterval(check, 15 * 60_000);
-    showUpdate();
+    window.addEventListener('online',check);
+    document.addEventListener('visibilitychange',() => { if (!document.hidden) check(); });
+    setInterval(check,15*60_000);
+    show();
     check();
-  }).catch(() => notice('离线安装暂不可用，仍可打开本机照片。'));
+  }).catch(() => status('暂时无法启用离线安装。可以继续打开本机照片。'));
 }
+
+let rendering;
+let opening = false;
+async function applyDirectory() {
+  const root = library.current();
+  byId('dir').value = root.id;
+  byId('webWrite').hidden = !root.handle || await root.handle.queryPermission({mode:'readwrite'}) === 'granted';
+  status(root.handle
+    ? `${root.name} · ${byId('webWrite').hidden ? '已授权读写，回收站存放在本机' : '已授权预览，移动和恢复原片前需授权读写'}`
+    : `${root.name} · 只读浏览。完整回收站请用支持文件夹读写的 Chrome 或 Edge。`);
+  await rendering();
+}
+
+async function choose(action) {
+  if (opening) return;
+  opening = true;
+  try {
+    await action();
+    await applyDirectory();
+  } catch (error) {
+    if (error.name !== 'AbortError') status('打开失败：'+error.message+'。如无法选择 SD 卡根目录，请打开 DCIM 文件夹。');
+  } finally { opening = false; }
+}
+
+function start(scan) {
+  rendering = scan;
+  byId('body').innerHTML = '<div class="empty">打开 SD 卡的 DCIM 或电脑上的照片文件夹</div>';
+  byId('webPick').addEventListener('click', () => {
+    if (typeof window.showDirectoryPicker === 'function') {
+      choose(async () => {
+        const handle = await showDirectoryPicker({mode:'read',id:'jr-source'});
+        status('正在读取 '+handle.name+'…');
+        await library.selectHandle(handle);
+      });
+    } else byId('webFolder').click();
+  });
+  byId('webFolder').addEventListener('change', event => {
+    const files = [...event.target.files];
+    event.target.value = '';
+    if (files.length) choose(() => library.selectFiles(files));
+  });
+  byId('webWrite').addEventListener('click',async () => {
+    const root = library.current();
+    if (!root?.handle) return;
+    try {
+      if (await root.handle.requestPermission({mode:'readwrite'}) === 'granted') {
+        navigator.storage.persist?.().catch(() => {});
+        await applyDirectory();
+      } else status('浏览器未授予读写权限，可以继续预览和标记。');
+    } catch (error) { status('授权失败：'+error.message); }
+  });
+  opening = true;
+  library.reopen().then(ready => ready && applyDirectory()).catch(() => {})
+    .finally(() => { opening = false; });
+  setupInstallAndUpdates();
+  trim('metadata',12000).catch(() => {});
+}
+
+window.jrWeb = {request,image,observeTrash,start,directory:() => library.current()?.id || ''};
+const script = document.createElement('script');
+script.src = './desktop-ui.js';
+document.head.append(script);

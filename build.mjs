@@ -1,17 +1,74 @@
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, readdir, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 
 const source = new URL('./site/', import.meta.url);
 const output = new URL('./dist/', import.meta.url);
 const worker = await readFile(new URL('./sw.template.js', import.meta.url), 'utf8');
 const hash = createHash('sha256').update(worker);
-const assets = (await readdir(source)).sort();
+const assets = new Map();
+for (const name of (await readdir(source)).sort()) {
+  if (name !== 'index.html' && name !== 'style.css') assets.set(name, await readFile(new URL(name, source)));
+}
+
+const desktop = await readFile(new URL('../sorter/sorter.py', import.meta.url), 'utf8');
+const start = 'PAGE = r"""';
+const offset = desktop.indexOf(start);
+if (offset < 0) throw new Error('Cannot locate the desktop interface');
+let html = desktop.slice(offset + start.length).split('"""')[0];
+function replace(text, next) {
+  const found = typeof text === 'string' ? html.includes(text) : text.test(html);
+  if (!found) throw new Error('Desktop interface changed: ' + String(text).slice(0, 90));
+  html = html.replace(text, next);
+}
+replace('<title>JR挑片铺</title>', `<title>JR挑片铺</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#171b20">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; connect-src 'self'">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">`);
+replace(/<b>JR挑片铺<\/b>[\s\S]*?(?=<button class="gray" onclick="openTrash\(\)">)/, `<b>JR挑片铺</b>
+<input type="hidden" id="dir"><select id="dirSel" hidden></select><input id="dirManual" hidden>
+<input id="webFolder" type="file" webkitdirectory multiple hidden>
+<button class="primary" id="webPick">打开照片文件夹</button>
+<button class="gray" id="webWrite" hidden>授权移动原片</button>
+<button class="gray" id="webInstall" hidden>安装到桌面</button>
+`);
+replace('<div class="rules">好片子点⭐存铺子里；不喜欢的照片放到回收小屋，代存14天</div>', `<div class="rules" id="webStatus" role="status">照片在本机处理。请选择 DCIM 或照片文件夹。</div>
+<div class="rules" id="webUpdate" hidden>新版已就绪。<button id="webApplyUpdate">更新并重开</button></div>`);
+replace('  <h2 id="welcomeTitle">给一起拍照的朋友</h2>', '  <h2 id="welcomeTitle">给一起拍照的朋友</h2><p>打开照片文件夹即可选片。要移动原片或恢复照片，请在支持的浏览器里授权读写。</p>');
+replace(/<script>\s*(let pairs=\[\][\s\S]*?)<\/script><\/body>/, '<script type="module" src="./app.js"></script></body>');
+const code = desktop.slice(offset + start.length).match(/<script>\s*(let pairs=\[\][\s\S]*?)<\/script><\/body>/)?.[1];
+if (!code) throw new Error('Cannot locate desktop JavaScript');
+let ui = code.replaceAll("fetch('/api/", "jrWeb.request('/api/");
+const substitutions = [
+  ['  img.src=url;', '  jrWeb.image(img,url);'],
+  ['    im.src=im.dataset.src;', '    jrWeb.image(im,im.dataset.src);'],
+  ["im.loading='lazy';im.src=im.dataset.src;", "im.loading='lazy';jrWeb.image(im,im.dataset.src);"],
+  ['  img.src=next;', '  jrWeb.image(img,next);'],
+  ['<img src="${esc(preview)}" data-next-preview=', '<img data-web-preview="${esc(preview)}" data-next-preview='],
+  ['await refreshTrashCount(); renderTrash(); syncSelInfo();', 'await refreshTrashCount(); renderTrash(); jrWeb.observeTrash(); syncSelInfo();'],
+  ["  if(!html) html='<div class=\"empty\">铺子今天没开张，相册里还没有照片</div>';", "  if(!html) html='<div class=\"empty\">请打开照片文件夹，或调整筛选条件</div>';"],
+  ['if(!store.get(\'jr_skip_welcome_letter\',false))openWelcomeLetter();\ninit();', `for(const [id,value] of [['q',query],['fFilter',filter],['sFilter',sFilter],['sortKey',sortKey],['sortDir',sortDir],['groupMode',groupMode]])document.getElementById(id).value=value;
+jrWeb.start(doScan);`],
+  ["function thumbErr(img){ const d=document.createElement('div'); d.className='ph'; d.textContent='RAW 还没长出预览图'; img.replaceWith(d); }", "function thumbErr(img){ const d=document.createElement('div'); d.className='ph'; d.textContent='暂时无法预览'; d.onclick=img.onclick; img.replaceWith(d); }"],
+];
+for (const [text, next] of substitutions) {
+  if (text === next) continue;
+  if (!ui.includes(text)) throw new Error('Desktop JavaScript changed: ' + text.slice(0, 90));
+  ui = ui.replace(text, next);
+}
+// Desktop keeps asking for the current directory; the adapter uses the chosen browser handle.
+ui = ui.replace("  const dir=document.getElementById('dir').value.trim();", "  const dir=jrWeb.directory();");
+// Keep the previous release's working cache until the new shell has been fetched.
+assets.set('index.html', Buffer.from(html));
+assets.set('desktop-ui.js', Buffer.from(ui));
 await mkdir(output, {recursive: true});
-for (const name of assets) {
-  const content = await readFile(new URL(name, source));
+await rm(new URL('style.css', output), {force: true});
+for (const [name, content] of assets) {
   hash.update(name).update(content);
   await writeFile(new URL(name, output), content);
 }
 const release = hash.digest('hex').slice(0, 16);
-await writeFile(new URL('sw.js', output), worker.replace('__RELEASE__', release));
+await writeFile(new URL('sw.js', output), worker.replace('__RELEASE__', release).replace('/* ASSETS */ []', JSON.stringify([...assets.keys()])));
 console.log(`JR挑片铺 PWA · ${release}`);

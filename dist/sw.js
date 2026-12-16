@@ -1,8 +1,8 @@
 const prefix = `jr-photo-pwa:${self.registration.scope}:`;
-const cacheName = prefix + '3f84bf1e714fe29b';
-const paths = ['index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const cacheName = prefix + '0da5f600abc26175';
+const paths = ["app.js","exif.js","icon-192.png","icon-512.png","library.js","manifest.webmanifest","preview-worker.js","storage.js","index.html","desktop-ui.js"];
 const urls = paths.map(path => new URL(path, self.registration.scope).href);
-const index = urls[0];
+const index = new URL('index.html', self.registration.scope).href;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache =>
