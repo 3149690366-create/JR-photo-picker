@@ -170,18 +170,52 @@ async function request(path,options={}) {
 }
 
 function setupInstallAndUpdates() {
+  const button = byId('webInstall');
+  const standalone = matchMedia('(display-mode: standalone)');
+  let installed = standalone.matches || navigator.standalone === true;
   let prompt;
+  button.hidden = installed;
   window.addEventListener('beforeinstallprompt', event => {
     event.preventDefault();
+    if (installed) return;
     prompt = event;
-    byId('webInstall').hidden = false;
   });
-  byId('webInstall').addEventListener('click', async () => {
-    if (prompt) await prompt.prompt();
+  button.addEventListener('click', async () => {
+    if (installed || button.disabled) return;
+    if (prompt) {
+      const request = prompt;
+      prompt = null;
+      button.disabled = true;
+      try {
+        await request.prompt();
+        const choice = await request.userChoice;
+        if (choice.outcome === 'accepted') button.hidden = true;
+        return;
+      } catch {
+        // Some browser profiles only allow installation through the browser menu.
+      } finally {
+        button.disabled = false;
+      }
+    }
+    const agent = navigator.userAgent;
+    let steps = '请用 Chrome 或 Edge 打开此网址，在地址栏或浏览器菜单里选择安装应用。';
+    if (/iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+      steps = '在 Safari 中点“共享”，选择“添加到主屏幕”。';
+    } else if (/Macintosh/.test(agent) && /Safari/.test(agent) && !/Chrome|Chromium/.test(agent)) {
+      steps = '在 macOS 14 或更高版本的 Safari 中，打开“文件”菜单，选择“添加到程序坞”，再点“添加”。';
+    } else if (/Edg\//.test(agent)) {
+      steps = '在 Edge 右上角打开“…”菜单，找到“应用”，选择“将此站点作为应用安装”。已安装时可从“应用”打开。';
+    } else if (/Chrome\//.test(agent)) {
+      steps = '在 Chrome 的地址栏点安装图标，或在右上角菜单里找到“安装网页应用”。如果已安装，可以从应用列表打开。';
+    }
+    byId('installSteps').textContent = steps;
+    byId('installHelp').showModal();
+  });
+  window.addEventListener('appinstalled', () => {
+    installed = true;
     prompt = null;
-    byId('webInstall').hidden = true;
+    button.hidden = true;
   });
-  window.addEventListener('appinstalled', () => { byId('webInstall').hidden = true; });
   if (!('serviceWorker' in navigator)) return;
   const controlled = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration => {

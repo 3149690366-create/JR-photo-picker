@@ -27,13 +27,48 @@ replace('<title>JR挑片铺</title>', `<title>JR挑片铺</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./icon-192.png">`);
+replace('</style></head>', `
+.bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+.bar b{align-self:center}
+.web-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#webInstall:not([hidden]){display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:10px 17px;min-height:42px;color:#352005;background:#ffbf59;border:1px solid #d38b20;
+  font-size:15px;font-weight:750;white-space:nowrap;box-shadow:0 3px 10px #d68b2229}
+#webInstall:hover{background:#ffd180;box-shadow:0 4px 14px #d68b2240}
+.install-icon{position:relative;width:19px;height:14px;border:2px solid currentColor;border-radius:3px;margin-bottom:4px}
+.install-icon::before{content:"";position:absolute;bottom:-6px;left:3px;width:9px;border-bottom:2px solid}
+.install-icon::after{content:"+";position:absolute;inset:0;text-align:center;font:700 13px/10px system-ui}
+@media(max-width:940px){
+  .bar{grid-template-columns:1fr auto}
+  .web-actions{grid-area:2/1/3/-1}
+  #webInstall{grid-area:1/2}
+}
+@media(max-width:420px){
+  .bar{padding:0 12px;gap:10px}
+  .bar b{font-size:17px}
+  #webInstall:not([hidden]){padding:8px 11px;font-size:14px}
+}
+@media(display-mode:standalone){#webInstall:not([hidden]){display:none}}
+</style></head>`);
 replace(/<b>JR挑片铺<\/b>[\s\S]*?(?=<button class="gray" onclick="openTrash\(\)">)/, `<b>JR挑片铺</b>
+<div class="web-actions">
 <input type="hidden" id="dir"><select id="dirSel" hidden></select><input id="dirManual" hidden>
 <input id="webFolder" type="file" webkitdirectory multiple hidden>
 <button class="primary" id="webPick">打开照片文件夹</button>
 <button class="gray" id="webWrite" hidden>授权移动原片</button>
-<button class="gray" id="webInstall" hidden>安装到桌面</button>
 `);
+replace('  </select>\n</div>\n<div class="rules">', `  </select>
+</div>
+<button type="button" id="webInstall"><span class="install-icon" aria-hidden="true"></span>安装到桌面</button>
+</div>
+<dialog id="installHelp" class="batch-dialog" aria-labelledby="installHeading">
+  <form method="dialog">
+    <h2 id="installHeading">安装 JR挑片铺</h2>
+    <p id="installSteps"></p>
+    <div class="dialog-actions"><button autofocus>知道了</button></div>
+  </form>
+</dialog>
+<div class="rules">`);
 replace('<div class="rules">好片子点⭐存铺子里；不喜欢的照片放到回收小屋，代存14天</div>', `<div class="rules" id="webStatus" role="status">照片在本机处理。请选择 DCIM 或照片文件夹。</div>
 <div class="rules" id="webUpdate" hidden>新版已就绪。<button id="webApplyUpdate">更新并重开</button></div>`);
 replace('  <h2 id="welcomeTitle">给一起拍照的朋友</h2>', '  <h2 id="welcomeTitle">给一起拍照的朋友</h2><p>打开照片文件夹即可选片。要移动原片或恢复照片，请在支持的浏览器里授权读写。</p>');

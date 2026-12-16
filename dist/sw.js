@@ -1,5 +1,5 @@
 const prefix = `jr-photo-pwa:${self.registration.scope}:`;
-const cacheName = prefix + 'be72c612cafda004';
+const cacheName = prefix + '4cb54ebb83193b98';
 const paths = ["app.js","exif.js","icon-192.png","icon-512.png","library.js","manifest.webmanifest","preview-worker.js","repair.html","storage.js","index.html","desktop-ui.js"];
 const index = self.registration.scope;
 const urls = paths.filter(path => path !== 'repair.html')
