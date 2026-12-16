@@ -1,7 +1,8 @@
 ﻿param(
   [string]$Message = '',
   [switch]$SkipBuild,
-  [switch]$NoPush
+  [switch]$NoPush,
+  [string]$SetRemote = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,36 @@ if (-not $git) {
   Write-Host ''
   Read-Host '按回车退出'
   exit 1
+}
+
+# ---------- 0. 只设置远端 ----------
+if (-not [string]::IsNullOrWhiteSpace($SetRemote)) {
+  $url = $SetRemote.Trim()
+  if ($url -notmatch '^(https?://|git@)') {
+    Write-Host ''
+    Write-Host '  仓库地址格式不对，应该以 https:// 或 git@ 开头。' -ForegroundColor Red
+    Write-Host "  收到的是：$url" -ForegroundColor DarkGray
+    Write-Host ''
+    Read-Host '按回车退出'
+    exit 1
+  }
+  Push-Location $here
+  try {
+    & $git rev-parse --git-dir *> $null
+    if ($LASTEXITCODE -ne 0) { & $git init -b main | Out-Null }
+    $existing = (& $git remote get-url origin 2>$null)
+    if ([string]::IsNullOrWhiteSpace($existing)) {
+      & $git remote add origin $url
+    } else {
+      & $git remote set-url origin $url
+    }
+    Write-Host ''
+    Write-Host "  已连接远端：$url" -ForegroundColor Green
+    Write-Host '  以后改完代码，双击「发布.bat」就会自动构建 + 提交 + 推送。' -ForegroundColor DarkGray
+    Write-Host ''
+  } finally { Pop-Location }
+  Read-Host '按回车退出'
+  exit 0
 }
 
 # ---------- 1. 构建 ----------
@@ -126,13 +157,12 @@ try {
 
   $remote = (& $git remote get-url origin 2>$null)
   if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remote)) {
-    Write-Host '        还没连远端仓库。先建好仓库，再执行一次：' -ForegroundColor Yellow
+    Write-Host '        还没连远端仓库。' -ForegroundColor Yellow
     Write-Host ''
-    Write-Host '          publish.ps1 不用加参数，先做这一步：' -ForegroundColor DarkGray
-    Write-Host ('          "{0}" remote add origin <仓库地址>' -f $git) -ForegroundColor White
+    Write-Host '        双击同目录下的「设置仓库.bat」，把 AtomGit 仓库地址粘进去，只需做一次。' -ForegroundColor White
+    Write-Host '        仓库地址长这样：https://atomgit.com/<用户名>/<仓库名>.git' -ForegroundColor DarkGray
     Write-Host ''
-    Write-Host '        AtomGit 的地址长这样：https://atomgit.com/<用户名>/<仓库名>.git' -ForegroundColor DarkGray
-    Write-Host '        建好远端后重新双击本脚本，就会自动推送。' -ForegroundColor DarkGray
+    Write-Host '        设好之后再双击「发布.bat」就会自动推送。' -ForegroundColor DarkGray
     Write-Host ''
     Read-Host '按回车退出'
     exit 0
