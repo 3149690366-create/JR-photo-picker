@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171b20">
+  <meta name="description" content="直接从电脑或 SD 卡选照片、预览和标星。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>JR挑片铺</title>
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="./icon-192.png" alt="" width="38" height="38"><h1>JR挑片铺</h1></div>
+    <div class="actions">
+      <button id="install" hidden>安装到桌面</button>
+      <button id="pick" class="primary">打开照片文件夹</button>
+      <input id="folder" type="file" webkitdirectory multiple hidden>
+    </div>
+  </header>
+  <main>
+    <aside id="update" class="update" hidden>
+      <span>新版已就绪。标记会保留，更新后请重新打开照片文件夹。</span>
+      <button id="applyUpdate">更新并重开</button>
+    </aside>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section id="empty" class="empty">
+      <h2>打开一组照片，开始挑片</h2>
+      <p>选 SD 卡里的 DCIM 或电脑上的照片文件夹。预览和标记都在这台设备上完成。</p>
+      <button id="emptyPick" class="primary">选择文件夹</button>
+    </section>
+    <section id="workspace" hidden aria-label="照片列表">
+      <div class="library">
+        <div><h2 id="folderName"></h2><p id="counts" aria-live="polite"></p></div>
+        <button id="export" disabled>导出选片清单</button>
+      </div>
+      <div class="controls">
+        <input id="search" type="search" placeholder="搜索文件名或子文件夹" aria-label="搜索文件名或子文件夹">
+        <select id="filter" aria-label="筛选标记">
+          <option value="all">全部照片</option><option value="keep">已标星</option>
+          <option value="skip">已略过</option><option value="undecided">待选</option>
+        </select>
+      </div>
+      <div id="grid" class="grid"></div>
+      <p id="noMatches" class="notice" hidden>没有符合筛选条件的照片。</p>
+      <button id="more" class="more" hidden>显示更多</button>
+    </section>
+  </main>
+  <dialog id="preview" aria-labelledby="previewName">
+    <div class="preview-toolbar">
+      <button id="previous" aria-label="上一张">‹</button>
+      <h2 id="previewName"></h2>
+      <button id="next" aria-label="下一张">›</button>
+      <form method="dialog"><button aria-label="关闭预览">关闭</button></form>
+    </div>
+    <div class="preview-stage">
+      <img id="previewImage" alt="" hidden>
+      <p id="previewMessage" hidden></p>
+    </div>
+    <div class="preview-actions">
+      <button id="previewKeep">标星</button>
+      <button id="previewSkip">略过</button>
+    </div>
+  </dialog>
+</body>
+</html>
