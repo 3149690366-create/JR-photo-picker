@@ -5,8 +5,9 @@ title JR挑片铺 - 设置仓库
 set "PS=powershell"
 where pwsh >nul 2>nul && set "PS=pwsh"
 echo.
-echo   在 AtomGit 建好仓库后，把仓库地址粘到下面。
-echo   形如：https://atomgit.com/用户名/仓库名.git
+echo   把仓库地址粘到下面，只需做一次。
+echo   GitHub ：https://github.com/用户名/仓库名.git
+echo   AtomGit：https://atomgit.com/用户名/仓库名.git
 echo.
 set "URL="
 set /p "URL=仓库地址："

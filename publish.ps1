@@ -31,6 +31,18 @@ function Find-Node {
 function Find-Git {
   $cmd = Get-Command git -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
+
+  # GitHub Desktop 自带的 git，带着凭证管理器，推送不需要令牌
+  $ghd = Join-Path $env:LOCALAPPDATA 'GitHubDesktop'
+  if (Test-Path -LiteralPath $ghd) {
+    $hit = Get-ChildItem -LiteralPath $ghd -Directory -Filter 'app-*' -ErrorAction SilentlyContinue |
+      Sort-Object Name -Descending |
+      ForEach-Object { Join-Path $_.FullName 'resources\app\git\cmd\git.exe' } |
+      Where-Object { Test-Path -LiteralPath $_ } |
+      Select-Object -First 1
+    if ($hit) { return $hit }
+  }
+
   $fixed = @(
     (Join-Path $env:LOCALAPPDATA 'JR挑片铺\tools\mingit\cmd\git.exe'),
     (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'),
@@ -159,8 +171,9 @@ try {
   if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remote)) {
     Write-Host '        还没连远端仓库。' -ForegroundColor Yellow
     Write-Host ''
-    Write-Host '        双击同目录下的「设置仓库.bat」，把 AtomGit 仓库地址粘进去，只需做一次。' -ForegroundColor White
-    Write-Host '        仓库地址长这样：https://atomgit.com/<用户名>/<仓库名>.git' -ForegroundColor DarkGray
+    Write-Host '        双击同目录下的「设置仓库.bat」，把仓库地址粘进去，只需做一次。' -ForegroundColor White
+    Write-Host '        GitHub： https://github.com/<用户名>/<仓库名>.git' -ForegroundColor DarkGray
+    Write-Host '        AtomGit：https://atomgit.com/<用户名>/<仓库名>.git' -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '        设好之后再双击「发布.bat」就会自动推送。' -ForegroundColor DarkGray
     Write-Host ''
@@ -186,9 +199,12 @@ try {
     }
     Write-Host '        已推送。' -ForegroundColor Green
 
-    if ($remote -match 'atomgit\.com[:/]+([^/]+)/([^/\.]+)') {
+    if ($remote -match 'github\.com[:/]+([^/]+)/([^/\.]+)') {
       Write-Host ''
-      Write-Host "        Pages 地址（开 Pages 后生效）：https://$($Matches[1]).atomgit.net/$($Matches[2])/" -ForegroundColor Cyan
+      Write-Host "        Pages 地址（仓库设为公开并开启 Pages 后生效）：https://$($Matches[1]).github.io/$($Matches[2])/" -ForegroundColor Cyan
+    } elseif ($remote -match 'atomgit\.com[:/]+([^/]+)/([^/\.]+)') {
+      Write-Host ''
+      Write-Host "        Pages 地址（开启 Pages 后生效）：https://$($Matches[1]).atomgit.net/$($Matches[2])/" -ForegroundColor Cyan
     }
   }
 } finally {
