@@ -1,0 +1,20 @@
+# 构建/运行产物，不进版本库
+node_modules/
+*.log
+
+# 工具运行时留下的内容
+thumbs_cache/
+recycle/
+webview_profile/
+meta_cache.json
+selection_state.json
+manifest.json
+
+# 打包出来的分发件
+*.zip
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+__pycache__/
