@@ -1,12 +1,18 @@
 const prefix = `jr-photo-pwa:${self.registration.scope}:`;
 const cacheName = prefix + '__RELEASE__';
 const paths = /* ASSETS */ [];
-const urls = paths.map(path => new URL(path, self.registration.scope).href);
-const index = new URL('index.html', self.registration.scope).href;
+const index = self.registration.scope;
+const urls = paths.filter(path => path !== 'repair.html')
+  .map(path => path === 'index.html' ? index : new URL(path, index).href);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache =>
-    cache.addAll(urls.map(url => new Request(url, {cache: 'reload'})))));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    // A redirected response cannot be replayed for a top-level navigation.
+    await cache.addAll(urls.map(url => new Request(url, {cache: 'reload', redirect: 'error'})));
+    const old = await caches.match(new URL('index.html', index).href);
+    if (old?.redirected) await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
@@ -26,11 +32,17 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin) return;
-  const start = url.pathname === scope.pathname || url.pathname === new URL(index).pathname;
+  const start = url.pathname === scope.pathname || url.pathname === new URL('index.html', index).pathname;
   const cachedUrl = event.request.mode === 'navigate' && start ? index : url.href;
   if (!urls.includes(cachedUrl)) return;
   event.respondWith((async () => {
-    const cache = await caches.open(cacheName);
-    return (await cache.match(cachedUrl)) || fetch(event.request);
+    try {
+      const cache = await caches.open(cacheName);
+      const response = await cache.match(cachedUrl);
+      if (response && !response.redirected) return response;
+    } catch {
+      // The browser may block storage or evict the offline copy.
+    }
+    return fetch(event.request);
   })());
 });
