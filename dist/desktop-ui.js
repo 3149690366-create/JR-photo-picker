@@ -442,7 +442,7 @@ function render(){
     const leaders=new Map(groups.map(group=>[group[0].id,group.length]));
     if(list.length){
       html+=`<div class="group"><div class="gh">全部铺开 <span>${list.length} 张</span></div><div class="grid">`;
-      list.forEach(r=>html+=card(r,leaders.get(r.id)));
+      list.forEach(r=>html+=photoSlot(r,leaders.get(r.id)));
       html+='</div></div>';
     }
   }else if(groupMode==='date'){
@@ -462,7 +462,7 @@ function render(){
       visibleOrder.push(...gs.map(r=>r.id));
       const stems=gs.map(r=>r.id).join(',');
       html+=`<div class="group"><div class="gh"><label class="group-pick"><input type="checkbox" onchange="toggleGroup('${stems}',this.checked)"></label>${g.date} <span>${gs.length} 张</span></div><div class="grid">`;
-      gs.forEach(r=>html+=card(r,leaders.get(r.id)));
+      gs.forEach(r=>html+=photoSlot(r,leaders.get(r.id)));
       html+='</div></div>';
     });
   }else{
@@ -472,7 +472,7 @@ function render(){
       visibleOrder.push(...gs.map(r=>r.id));
       const stems=gs.map(r=>r.id).join(',');
       html+=`<div class="group"><div class="gh"><label class="group-pick"><input type="checkbox" onchange="toggleGroup('${stems}',this.checked)"></label>连拍 ${i+1} <span>${gs.length} 张</span><button class="btn-view" style="margin-left:10px" onclick="openCompare('${gs[0].id}')">并排比较</button></div><div class="grid">`;
-      gs.forEach(r=>html+=card(r));
+      gs.forEach(r=>html+=photoSlot(r));
       html+='</div></div>';
     });
     const alone=sortRecs(all.filter(x=>!inBursts.has(x.id)));
@@ -480,7 +480,7 @@ function render(){
     if(alone.length){
       const stems=alone.map(r=>r.id).join(',');
       html+=`<div class="group"><div class="gh"><label class="group-pick"><input type="checkbox" onchange="toggleGroup('${stems}',this.checked)"></label>单独出镜 <span>${alone.length} 张</span></div><div class="grid">`;
-      alone.forEach(r=>html+=card(r));
+      alone.forEach(r=>html+=photoSlot(r));
       html+='</div></div>';
     }
   }
@@ -489,58 +489,98 @@ function render(){
   setupLazy();
   syncPickBoxes();
 }
-let lazyIO=null, thumbFrame=0, activeThumbs=0;
-const thumbCandidates=new Set();
-const thumbConcurrency=4;
-function queueThumbs(){
-  if(!thumbFrame)thumbFrame=requestAnimationFrame(loadVisibleThumbs);
+// Keep one stable grid position per photo so grouping, keyboard navigation and
+// range selection use the full list even when most photo controls are unmounted.
+function photoSlot(rec, burstSize = 0) {
+  return `<div class="card" data-slot="${burstSize}" data-id="${rec.id}"></div>`;
 }
-function loadVisibleThumbs(){
-  thumbFrame=0;
-  if(activeThumbs>=thumbConcurrency)return;
-  const width=document.documentElement.clientWidth;
-  const height=document.documentElement.clientHeight;
-  const candidates=[...thumbCandidates].filter(im=>im.isConnected).map(im=>{
-    const rect=im.getBoundingClientRect();
-    return {im,distance:Math.max(0,rect.left-width,-rect.right)+Math.max(0,rect.top-height,-rect.bottom)};
-  }).sort((a,b)=>a.distance-b.distance);
-  for(const {im} of candidates){
-    if(activeThumbs>=thumbConcurrency)break;
-    thumbCandidates.delete(im);
-    lazyIO.unobserve(im);
-    activeThumbs++;
-    const done=()=>{
-      im.removeEventListener('load',done);
-      im.removeEventListener('error',done);
-      activeThumbs--;
-      queueThumbs();
-    };
-    im.addEventListener('load',done);
-    im.addEventListener('error',done);
-    jrWeb.image(im,im.dataset.src);
-  }
+
+const pendingImages = new Set();
+const loadingImages = new WeakSet();
+let frame = 0;
+let loadingCount = 0;
+
+function fillSlot(slot) {
+  if (!slot.hasAttribute('data-slot') || slot.firstElementChild) return;
+  const id = slot.dataset.id;
+  if (!byId[id]) return;
+  const template = document.createElement('template');
+  template.innerHTML = card(byId[id], Number(slot.dataset.slot));
+  const content = template.content.firstElementChild;
+  slot.className = content.className;
+  slot.onmouseenter = () => focusCard(id);
+  slot.replaceChildren(...content.childNodes);
+  slot.classList.toggle('picked', selected.has(id));
+  slot.querySelector('.pick-box').checked = selected.has(id);
 }
-function setupLazy(){
-  const compare=document.getElementById('compareView');
-  const scope=compare.classList.contains('show')?compare:document.getElementById('body');
-  const imgs=scope.querySelectorAll('.card img[data-src]:not([src])');
-  if('IntersectionObserver' in window){
-    if(lazyIO)lazyIO.disconnect();
-    thumbCandidates.clear();
-    if(!lazyIO){
-      lazyIO=new IntersectionObserver((entries)=>{
-        entries.forEach(e=>{
-          if(e.isIntersecting&&e.target.isConnected&&!e.target.hasAttribute('src'))thumbCandidates.add(e.target);
-          else thumbCandidates.delete(e.target);
-        });
-        queueThumbs();
-      },{rootMargin:'320px'});
+
+function queueImages() {
+  if (!frame) frame = requestAnimationFrame(loadNearby);
+}
+
+function loadNearby() {
+  frame = 0;
+  if (loadingCount >= 4) return;
+  const candidates = [];
+  for (const image of pendingImages) {
+    if (!image.isConnected || image.hasAttribute('src') || loadingImages.has(image)) {
+      pendingImages.delete(image);
+      continue;
     }
-    imgs.forEach(im=>lazyIO.observe(im));
-  }else{
-    imgs.forEach(im=>{im.loading='lazy';jrWeb.image(im,im.dataset.src);});
+    const rect = image.getBoundingClientRect();
+    const distance = Math.max(0, rect.top-innerHeight, -rect.bottom, rect.left-innerWidth, -rect.right);
+    candidates.push({image,distance});
+  }
+  candidates.sort((a,b) => a.distance-b.distance);
+  for (const {image} of candidates) {
+    if (loadingCount >= 4) break;
+    pendingImages.delete(image);
+    loadingImages.add(image);
+    loadingCount++;
+    const done = () => {
+      image.removeEventListener('load',done);
+      image.removeEventListener('error',done);
+      image.removeEventListener('jr-released',done);
+      loadingImages.delete(image);
+      loadingCount--;
+      if (!frame && pendingImages.size) queueMicrotask(loadNearby);
+    };
+    image.addEventListener('load',done);
+    image.addEventListener('error',done);
+    image.addEventListener('jr-released',done);
+    jrWeb.image(image,image.dataset.src);
   }
 }
+
+let gridObserver;
+function setupLazy() {
+  gridObserver?.disconnect();
+  pendingImages.clear();
+  const scope = photoScope();
+  const slots = scope.querySelectorAll('.card');
+  gridObserver = new IntersectionObserver((entries, observer) => {
+    if (observer !== gridObserver) return;
+    for (const {target,isIntersecting} of entries) {
+      if (!target.isConnected) continue;
+      if (isIntersecting) {
+        fillSlot(target);
+        const image = target.querySelector('img[data-src]:not([src])');
+        if (image && !loadingImages.has(image)) pendingImages.add(image);
+      } else if (target.firstElementChild) {
+        const image = target.querySelector('img');
+        if (image) pendingImages.delete(image);
+        if (target.hasAttribute('data-slot') && !target.contains(document.activeElement)) {
+          target.replaceChildren();
+          target.className = 'card';
+          target.onmouseenter = null;
+        }
+      }
+    }
+    queueImages();
+  },{rootMargin:'380px'});
+  for (const slot of slots) gridObserver.observe(slot);
+}
+
 function renderSessionStats(){
   const totals={jpg:0,raw:0,bytes:0};
   for(const item of sessionDeleted){
@@ -677,6 +717,7 @@ function moveFocus(key,extend){
   }
   focusCard(id);
   scope.focus({preventScroll:true});
+  fillSlot(cards[next]);
   cards[next].scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function toggleFav(stem){
@@ -786,7 +827,7 @@ document.addEventListener('keydown',e=>{
     if(e.key==='Enter')openLightbox(current);
     else{
       const box=photoScope().querySelector(`.card[data-id="${CSS.escape(current)}"] .pick-box`);
-      if(box){box.checked=!box.checked;togglePick(current,box);}
+      togglePick(current,{checked:!selected.has(current)});
     }
   }
 });
@@ -807,25 +848,15 @@ function togglePick(stem,box){
   syncPickBoxes(); refreshBatch();
 }
 function toggleGroup(stems,checked){
-  stems.split(',').forEach(s=>{
-    if(!s)return;
-    if(checked)selected.add(s); else selected.delete(s);
-    const el=document.querySelector(`.card[data-id="${CSS.escape(s)}"]`);
-    if(el){ el.classList.toggle('picked',checked); const box=el.querySelector('.pick-box'); if(box)box.checked=checked; }
-  });
-  refreshBatch(); syncGroupChecks();
+  for(const id of stems.split(','))if(id)checked?selected.add(id):selected.delete(id);
+  syncPickBoxes();refreshBatch();
 }
 function toggleAllPick(checked){
-  document.querySelectorAll('.card').forEach(el=>{
-    const s=el.dataset.id; if(!s)return;
-    if(checked)selected.add(s); else selected.delete(s);
-    el.classList.toggle('picked',checked);
-    const box=el.querySelector('.pick-box'); if(box)box.checked=checked;
-  });
-  refreshBatch(); syncGroupChecks();
+  for(const id of visibleOrder)checked?selected.add(id):selected.delete(id);
+  syncPickBoxes();refreshBatch();
 }
 function syncPickBoxes(){
-  document.querySelectorAll('.card').forEach(el=>{
+  document.querySelectorAll('.card:not(:empty)').forEach(el=>{
     const s=el.dataset.id, on=selected.has(s);
     el.classList.toggle('picked',on);
     const box=el.querySelector('.pick-box'); if(box)box.checked=on;
@@ -834,17 +865,18 @@ function syncPickBoxes(){
 }
 function syncGroupChecks(){
   document.querySelectorAll('.group').forEach(g=>{
-    const boxes=g.querySelectorAll('.pick-box');
+    const boxes=g.querySelectorAll('.card');
     if(!boxes.length)return;
-    const all=[...boxes].every(b=>b.checked);
+    const all=[...boxes].every(b=>selected.has(b.dataset.id));
     const gp=g.querySelector('.group-pick input');
     if(gp)gp.checked=all;
   });
   const pa=document.getElementById('pickAll');
-  if(pa){ const all=[...document.querySelectorAll('.pick-box')]; pa.checked=all.length>0&&all.every(b=>b.checked); }
+  if(pa){ pa.checked=visibleOrder.length>0&&visibleOrder.every(id=>selected.has(id)); }
 }
 function clearPick(){
   selected.clear();
+  document.querySelectorAll('.card.picked').forEach(el=>el.classList.remove('picked'));
   pickAnchor=null; rangeBase=null;
   document.querySelectorAll('.pick-box').forEach(b=>{b.checked=false;b.closest('.card').classList.remove('picked');});
   refreshBatch(); syncGroupChecks();

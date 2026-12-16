@@ -271,6 +271,10 @@ select option{background:var(--control-bg);color:var(--txt)}
 .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
 .bar b{align-self:center}
 .web-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#body .card[data-slot]{min-height:272px}
+#body.view-large .card[data-slot]{min-height:332px}
+#body .card[data-slot] .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#body .card[data-slot]:empty{background:var(--image-bg);box-shadow:none}
 #webInstall:not([hidden]){display:inline-flex;align-items:center;justify-content:center;gap:8px;
   padding:10px 17px;min-height:42px;color:#352005;background:#ffbf59;border:1px solid #d38b20;
   font-size:15px;font-weight:750;white-space:nowrap;box-shadow:0 3px 10px #d68b2229}

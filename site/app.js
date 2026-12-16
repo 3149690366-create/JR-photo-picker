@@ -5,6 +5,7 @@ const byId = id => document.getElementById(id);
 const status = message => { byId('webStatus').textContent = message; };
 const images = new WeakMap();
 const inFlight = new Map();
+const recentThumbs = new Map();
 let requestId = 0, nextWorker = 0, cached = 0;
 let thumbnailWorkers = [];
 let fullWorker;
@@ -57,6 +58,7 @@ async function previewBlob(url) {
     return fullWorker(item.file,true,true);
   }
   key = '400-v1:' + key;
+  if (recentThumbs.has(key)) return recentThumbs.get(key);
   if (!inFlight.has(key)) {
     const job = (async () => {
       const saved = await get('thumbs',key).catch(() => null);
@@ -71,7 +73,13 @@ async function previewBlob(url) {
       return blob;
     })();
     inFlight.set(key,job);
-    job.then(() => inFlight.delete(key),() => inFlight.delete(key));
+    job.then(blob => {
+      if (blob.size < 200000) {
+        if (recentThumbs.size >= 120) recentThumbs.delete(recentThumbs.keys().next().value);
+        recentThumbs.set(key,blob);
+      }
+      inFlight.delete(key);
+    },() => inFlight.delete(key));
   }
   return inFlight.get(key);
 }
@@ -83,18 +91,20 @@ function release(element) {
 }
 
 function image(element,path) {
+  if (element.dataset.src && images.has(element)) return;
   release(element);
   const pending = {};
   images.set(element,pending);
   previewBlob(path).then(blob => {
     if (images.get(element) !== pending || !element.isConnected) {
-      element.dispatchEvent(new Event('error'));
+      element.dispatchEvent(new Event('jr-released'));
       return;
     }
     pending.url = URL.createObjectURL(blob);
     element.src = pending.url;
   }, () => {
     if (images.get(element) === pending) element.dispatchEvent(new Event('error'));
+    else element.dispatchEvent(new Event('jr-released'));
   });
 }
 
@@ -105,8 +115,9 @@ new MutationObserver(records => {
     const removed = child.matches('img') ? [child] : child.querySelectorAll('img');
     for (const element of removed) {
       if (images.has(element)) {
+        const decoding = !images.get(element).url;
         release(element);
-        element.dispatchEvent(new Event('error'));
+        if (!decoding) element.dispatchEvent(new Event('jr-released'));
       }
     }
   }
@@ -137,7 +148,13 @@ async function request(path,options={}) {
     const data = options.body ? JSON.parse(options.body) : {};
     switch (route) {
       case '/api/drives': result = {cards:[]}; break;
-      case '/api/scan': result = library.scan(url.searchParams.has('readyOnly')); break;
+      case '/api/scan': {
+        const snapshot = library.scan(url.searchParams.has('readyOnly'));
+        // The desktop UI edits records locally. Clone only the flat records,
+        // avoiding a JSON encode/decode pass for thousands of photos.
+        if (snapshot.pairs) snapshot.pairs = snapshot.pairs.map(rec => ({...rec}));
+        return {ok:true,json:async () => snapshot};
+      }
       case '/api/state':
         if (options.method === 'POST') {
           if (data.root) await put('settings','marks:'+data.root,data.items);

@@ -42,6 +42,7 @@ async function* subfiles(handle, folder='') {
 async function readDir(handle) {
   const files = [];
   let queue = [];
+  let pending = Promise.resolve([]);
   function read(batch) {
     return Promise.all(batch.map(async ({item,path,parent}) => {
       try { return describe(path,await item.getFile(),item,parent); } catch { return null; }
@@ -49,12 +50,14 @@ async function readDir(handle) {
   }
   for await (const item of subfiles(handle)) {
     queue.push(item);
-    if (queue.length >= 32) {
-      files.push(...(await read(queue)).filter(Boolean));
+    if (queue.length >= 48) {
+      const next = read(queue);
+      files.push(...(await pending).filter(Boolean));
+      pending = next;
       queue = [];
     }
   }
-  files.push(...(await read(queue)).filter(Boolean));
+  files.push(...(await pending).filter(Boolean),...(await read(queue)).filter(Boolean));
   return files;
 }
 
@@ -140,9 +143,9 @@ function rebuild(root) {
 async function enrich(root,token) {
   try {
     const records = [...root.records.values()];
-    for (let i=0; i<records.length; i+=16) {
+    for (let i=0; i<records.length; i+=48) {
       if (token !== generation) return;
-      const jobs = records.slice(i,i+16).map(rec => {
+      const jobs = records.slice(i,i+48).map(rec => {
         const items = [rec.jpg,rec.nef,rec.cr3,rec.raw].filter(Boolean).map(path => root.files.get(path)).filter(Boolean);
         return {rec,items,key:JSON.stringify(items.map(item => keyFor(item,root)))};
       });
@@ -169,7 +172,7 @@ async function enrich(root,token) {
         }));
       }
       if (updates.length) await batch('metadata','readwrite',table => updates.map(({key,metadata}) => table.put(metadata,key))).catch(() => {});
-      if (i % 64 === 0) await new Promise(resolve => setTimeout(resolve,10));
+      if (updates.length) await new Promise(resolve => setTimeout(resolve,5));
     }
   } finally {
     root.pending = false;

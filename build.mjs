@@ -31,6 +31,10 @@ replace('</style></head>', `
 .bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
 .bar b{align-self:center}
 .web-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#body .card[data-slot]{min-height:272px}
+#body.view-large .card[data-slot]{min-height:332px}
+#body .card[data-slot] .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#body .card[data-slot]:empty{background:var(--image-bg);box-shadow:none}
 #webInstall:not([hidden]){display:inline-flex;align-items:center;justify-content:center;gap:8px;
   padding:10px 17px;min-height:42px;color:#352005;background:#ffbf59;border:1px solid #d38b20;
   font-size:15px;font-weight:750;white-space:nowrap;box-shadow:0 3px 10px #d68b2229}
@@ -76,10 +80,21 @@ replace(/<script>\s*(let pairs=\[\][\s\S]*?)<\/script><\/body>/, '<script type="
 const code = desktop.slice(offset + start.length).match(/<script>\s*(let pairs=\[\][\s\S]*?)<\/script><\/body>/)?.[1];
 if (!code) throw new Error('Cannot locate desktop JavaScript');
 let ui = code.replaceAll("fetch('/api/", "jrWeb.request('/api/");
+const gridCode = await readFile(new URL('./grid.js', import.meta.url), 'utf8');
+const renderStart = ui.indexOf('function render(){');
+const lazyStart = ui.indexOf('let lazyIO=', renderStart);
+const lazyEnd = ui.indexOf('function renderSessionStats()', lazyStart);
+if (renderStart < 0 || lazyStart < 0 || lazyEnd < 0) throw new Error('Cannot locate grid rendering');
+const render = ui.slice(renderStart, lazyStart).replaceAll('html+=card(', 'html+=photoSlot(');
+ui = ui.slice(0, renderStart) + render + gridCode + '\n' + ui.slice(lazyEnd);
 const substitutions = [
   ['  img.src=url;', '  jrWeb.image(img,url);'],
-  ['    im.src=im.dataset.src;', '    jrWeb.image(im,im.dataset.src);'],
-  ["im.loading='lazy';im.src=im.dataset.src;", "im.loading='lazy';jrWeb.image(im,im.dataset.src);"],
+  ["const boxes=g.querySelectorAll('.pick-box');", "const boxes=g.querySelectorAll('.card');"],
+  ['const all=[...boxes].every(b=>b.checked);', 'const all=[...boxes].every(b=>selected.has(b.dataset.id));'],
+  ["const all=[...document.querySelectorAll('.pick-box')]; pa.checked=all.length>0&&all.every(b=>b.checked);", "pa.checked=visibleOrder.length>0&&visibleOrder.every(id=>selected.has(id));"],
+  ['if(box){box.checked=!box.checked;togglePick(current,box);}', 'togglePick(current,{checked:!selected.has(current)});'],
+  ['  cards[next].scrollIntoView', '  fillSlot(cards[next]);\n  cards[next].scrollIntoView'],
+  ['  selected.clear();\n  pickAnchor=null; rangeBase=null;', "  selected.clear();\n  document.querySelectorAll('.card.picked').forEach(el=>el.classList.remove('picked'));\n  pickAnchor=null; rangeBase=null;"],
   ['  img.src=next;', '  jrWeb.image(img,next);'],
   ['<img src="${esc(preview)}" data-next-preview=', '<img data-web-preview="${esc(preview)}" data-next-preview='],
   ['await refreshTrashCount(); renderTrash(); syncSelInfo();', 'await refreshTrashCount(); renderTrash(); jrWeb.observeTrash(); syncSelInfo();'],
@@ -94,6 +109,16 @@ for (const [text, next] of substitutions) {
   ui = ui.replace(text, next);
 }
 // Desktop keeps asking for the current directory; the adapter uses the chosen browser handle.
+ui = ui.replace(/function toggleGroup\(stems,checked\)\{[\s\S]*?(?=function syncPickBoxes\()/, `function toggleGroup(stems,checked){
+  for(const id of stems.split(','))if(id)checked?selected.add(id):selected.delete(id);
+  syncPickBoxes();refreshBatch();
+}
+function toggleAllPick(checked){
+  for(const id of visibleOrder)checked?selected.add(id):selected.delete(id);
+  syncPickBoxes();refreshBatch();
+}
+`);
+ui = ui.replace("document.querySelectorAll('.card').forEach(el=>{", "document.querySelectorAll('.card:not(:empty)').forEach(el=>{");
 ui = ui.replace("  const dir=document.getElementById('dir').value.trim();", "  const dir=jrWeb.directory();");
 // Keep the previous release's working cache until the new shell has been fetched.
 assets.set('index.html', Buffer.from(html));

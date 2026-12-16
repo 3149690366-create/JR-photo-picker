@@ -52,7 +52,8 @@ function readTiff(view, start) {
 
 export async function fileMetadata(file) {
   try {
-    const view = new DataView(await file.slice(0, 160 * 1024).arrayBuffer());
+    const jpeg = /\.jpe?g$/i.test(file.name);
+    let view = new DataView(await file.slice(0, (jpeg ? 16 : 160) * 1024).arrayBuffer());
     if (view.byteLength < 8) return null;
     if (view.getUint16(0) !== 0xffd8) return readTiff(view, 0);
     for (let offset = 2; offset + 10 <= view.byteLength;) {
@@ -60,7 +61,11 @@ export async function fileMetadata(file) {
       if (marker === 0xffda || marker === 0xffd9 || (marker & 0xff00) !== 0xff00) break;
       if (marker === 0xffff) { offset++; continue; }
       const length = view.getUint16(offset + 2);
-      if (length < 2 || offset + length + 2 > view.byteLength) break;
+      if (length < 2) break;
+      if (offset + length + 12 > view.byteLength && view.byteLength < Math.min(file.size,160*1024)) {
+        view = new DataView(await file.slice(0,160*1024).arrayBuffer());
+      }
+      if (offset + length + 2 > view.byteLength) break;
       if (marker === 0xffe1 && view.getUint32(offset + 4) === 0x45786966 && view.getUint16(offset + 8) === 0) {
         return readTiff(view, offset + 10);
       }
