@@ -23,8 +23,9 @@ Windows 版解压后双击「启动JR挑片铺.bat」即可；Mac 版按压缩�
 | `dist/` | 网页版产物，GitHub Pages 直接托管这个目录 |
 | `build.mjs` | 构建脚本，从桌面版源码里抽取界面并生成 `dist/` |
 | `serve.ps1` | 本地静态服务器（`-Port`、`-NoBrowser`、`-Build` 三个参数） |
-| `publish.ps1` | 一键构建 + 提交 + 推送，推完 Pages 自动重新部署 |
-| `发布.bat` / `启动JR挑片铺.bat` / `设置仓库.bat` | 上面几个脚本的中文快捷入口 |
+| `publish.ps1` | 一键构建 + 提交 + 推送（GitHub + Gitee 镜像），推完 Pages 自动重新部署 |
+| `release.ps1` | 发安装包：建 Gitee 发行版 + 传 zip + 改下载链接，双击 `发版.bat` 即可 |
+| `发布.bat` / `发版.bat` / `启动JR挑片铺.bat` / `设置仓库.bat` | 上面几个脚本的中文快捷入口 |
 
 ## 更新流程
 
