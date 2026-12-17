@@ -1,12 +1,122 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>JR挑片铺</title>
-<meta http-equiv="refresh" content="0; url=./dist/">
+<title>JR挑片铺 · 挑片不用装</title>
+<meta name="theme-color" content="#fff6ec">
+<meta name="description" content="JR挑片铺：本地挑片工具。网页版即开即用，Windows / Mac 版可下载。">
+<link rel="icon" href="./dist/icon-192.png">
+<style>
+  *{box-sizing:border-box;margin:0}
+  :root{
+    --bg:#fff6ec; --card:#fff; --ink:#2c211c; --txt:#3a2e28; --sub:#73615b;
+    --line:#f1dcc7; --brd:#e9c6a6; --action:#2868c8; --amber:#ff9f43;
+    --shadow:0 10px 24px rgba(120,80,40,.16);
+  }
+  body{
+    font:16px/1.7 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    color:var(--txt); background:
+      radial-gradient(circle at 12% 8%,rgba(255,191,89,.18),transparent 42%),
+      radial-gradient(circle at 88% 0%,rgba(63,142,252,.14),transparent 46%),
+      var(--bg);
+    min-height:100vh; padding:clamp(24px,6vw,72px) 20px 56px;
+  }
+  .wrap{max-width:760px;margin:0 auto}
+  header{text-align:center;margin-bottom:clamp(28px,5vw,44px)}
+  .logo{width:76px;height:76px;border-radius:20px;box-shadow:var(--shadow);
+    border:1px solid var(--brd);background:#fff;padding:6px;display:block;margin:0 auto 18px}
+  h1{font-size:clamp(28px,5vw,40px);line-height:1.25;color:var(--ink);letter-spacing:.5px}
+  .tag{margin-top:10px;color:var(--sub);font-size:15px}
+  .tag b{color:var(--ink);font-weight:600}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:18px;
+    padding:22px 24px;margin-bottom:16px;box-shadow:0 2px 8px rgba(120,80,40,.08);
+  }
+  .card.hero{border-color:var(--brd);box-shadow:var(--shadow)}
+  .row{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:space-between}
+  .name{font-size:19px;font-weight:700;color:var(--ink)}
+  .meta{color:var(--sub);font-size:13.5px;margin-top:4px}
+  .btn{
+    display:inline-block;text-decoration:none;font-weight:600;font-size:15px;
+    padding:12px 22px;border-radius:12px;white-space:nowrap;
+    background:var(--action);color:#fff;box-shadow:0 6px 16px rgba(40,104,200,.28);
+    transition:transform .15s,background .15s;
+  }
+  .btn:hover{background:#2259ac;transform:translateY(-1px)}
+  .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--brd);box-shadow:none}
+  .btn.ghost:hover{background:#fffaf4}
+  ol{margin:14px 0 0;padding-left:20px;color:var(--sub);font-size:14px}
+  ol li{margin-top:6px}
+  .hint{
+    margin-top:16px;padding:12px 14px;border-radius:12px;font-size:13.5px;
+    background:rgba(63,142,252,.08);color:#33507a;border:1px solid rgba(63,142,252,.18);
+  }
+  footer{margin-top:28px;text-align:center;color:var(--sub);font-size:13px}
+  footer a{color:var(--action);text-decoration:none}
+  footer a:hover{text-decoration:underline}
+  @media(max-width:520px){
+    .row{display:block}
+    .btn{display:block;text-align:center;margin-top:14px}
+  }
+</style>
 </head>
-<body style="margin:0;background:#171b20;color:#e8e2d6;font:15px/1.7 system-ui,-apple-system,'Microsoft YaHei',sans-serif;display:grid;place-items:center;height:100vh">
-<p>正在打开 JR挑片铺 … <a href="./dist/" style="color:#ffbf59">没反应点这里</a></p>
+<body>
+<div class="wrap">
+
+  <header>
+    <img class="logo" src="./dist/icon-192.png" alt="JR挑片铺">
+    <h1>JR挑片铺</h1>
+    <p class="tag">在本地挑片，<b>原图不出电脑</b>。选款、挑片、删废片，一步到位。</p>
+  </header>
+
+  <section class="card hero">
+    <div class="row">
+      <div>
+        <div class="name">网页版 · 即开即用</div>
+        <div class="meta">不用安装，点开就能挑；可装成桌面 App，之后断网也能开。</div>
+      </div>
+      <a class="btn" href="./dist/">打开网页版 →</a>
+    </div>
+    <div class="hint">
+      第一次打开可能要等几秒（资源要从网上下载）。装成 App 后资源会存在本地，再打开就是秒开，也不需要网络。
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <div class="name">Windows 便携版</div>
+        <div class="meta">43.3 MB · 免安装，解压即用</div>
+      </div>
+      <a class="btn ghost" href="https://github.com/3149690366-create/JR-photo-picker/releases/download/v1.0.0/JR-photo-picker-1.0.0-windows-portable.zip">下载 ZIP</a>
+    </div>
+    <ol>
+      <li>下载后右键解压到任意文件夹（路径尽量别带中文）。</li>
+      <li>双击文件夹里的「启动JR挑片铺.bat」就开始用。</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <div class="name">Mac 启动包</div>
+        <div class="meta">2.4 MB · 解压后双击启动脚本</div>
+      </div>
+      <a class="btn ghost" href="https://github.com/3149690366-create/JR-photo-picker/releases/download/v1.0.0/JR-photo-picker-1.0.0-mac.zip">下载 ZIP</a>
+    </div>
+    <ol>
+      <li>解压后按包里的「使用说明_Mac」操作。</li>
+      <li>首次运行若被系统拦下，到「系统设置 → 隐私与安全性」里允许一次即可。</li>
+    </ol>
+  </section>
+
+  <footer>
+    版本 v1.0.0 ·
+    <a href="https://github.com/3149690366-create/JR-photo-picker/releases/latest">全部下载</a> ·
+    <a href="https://github.com/3149690366-create/JR-photo-picker">源码仓库</a>
+  </footer>
+
+</div>
 </body>
 </html>
