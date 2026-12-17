@@ -12,6 +12,9 @@ manifest.json
 
 # 打包出来的分发件
 *.zip
+# 例外：放在 download/ 里的安装包要随 Pages 一起分发
+!download/
+!download/*.zip
 
 # 系统垃圾
 .DS_Store
