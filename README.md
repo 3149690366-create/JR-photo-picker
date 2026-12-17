@@ -10,8 +10,9 @@ https://3149690366-create.github.io/JR-photo-picker/dist/
 
 ## 下载软件版
 
-- Windows 便携版（约 43 MB，解压即用）：https://github.com/3149690366-create/JR-photo-picker/releases/latest
-- Mac 启动包（约 2.4 MB）：同上，见 Releases 页面
+- Windows 便携版（45 MB，解压即用）：https://gitee.com/cheyu0101/jr-photo-picker/releases/download/v1.0.0/JR-photo-picker-1.0.0-windows-portable.zip
+- Mac 启动包（2.5 MB）：https://gitee.com/cheyu0101/jr-photo-picker/releases/download/v1.0.0/JR-photo-picker-1.0.0-mac.zip
+- 全部版本：https://gitee.com/cheyu0101/jr-photo-picker/releases（Gitee 国内直连，约 2 MB/s）
 
 Windows 版解压后双击「启动JR挑片铺.bat」即可；Mac 版按压缩包内的说明操作。
 
