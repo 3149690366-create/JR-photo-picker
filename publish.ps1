@@ -199,6 +199,19 @@ try {
     }
     Write-Host '        已推送。' -ForegroundColor Green
 
+    # Gitee 镜像（国内下载与备份）：配了 gitee 远端就一起推，失败不影响 GitHub
+    $giteeUrl = (& $git remote get-url gitee 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($giteeUrl)) {
+      $shown = ($giteeUrl -replace '//[^@]*@', '//***@')
+      Write-Host "        Gitee 镜像：$shown" -ForegroundColor DarkGray
+      & $git push gitee HEAD:main 2>&1 | ForEach-Object { Write-Host "        $_" -ForegroundColor DarkGray }
+      if ($LASTEXITCODE -eq 0) {
+        Write-Host '        已同步到 Gitee 镜像。' -ForegroundColor Green
+      } else {
+        Write-Host '        Gitee 镜像推送失败（不影响 GitHub 那份），稍后手动 git push gitee main。' -ForegroundColor Yellow
+      }
+    }
+
     if ($remote -match 'github\.com[:/]+([^/]+)/([^/\.]+)') {
       Write-Host ''
       Write-Host "        Pages 地址（仓库设为公开并开启 Pages 后生效）：https://$($Matches[1]).github.io/$($Matches[2])/" -ForegroundColor Cyan
